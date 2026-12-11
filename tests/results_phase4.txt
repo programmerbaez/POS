@@ -1,0 +1,18 @@
+test_cash (__main__.Phase4.test_cash) ... ok
+test_integrity (__main__.Phase4.test_integrity) ... ok
+test_kardex (__main__.Phase4.test_kardex) ... ok
+test_lease_recovery (__main__.Phase4.test_lease_recovery) ... ok
+test_migrations (__main__.Phase4.test_migrations) ... ok
+test_no_sale_without_session (__main__.Phase4.test_no_sale_without_session) ... ok
+test_rollback (__main__.Phase4.test_rollback) ... ok
+test_snapshot (__main__.Phase4.test_snapshot) ... ok
+test_cash (schema_test.Schema.test_cash) ... ok
+test_integrity (schema_test.Schema.test_integrity) ... ok
+test_kardex (schema_test.Schema.test_kardex) ... ok
+test_no_sale_without_session (schema_test.Schema.test_no_sale_without_session) ... ok
+test_rollback (schema_test.Schema.test_rollback) ... ok
+
+----------------------------------------------------------------------
+Ran 13 tests in 0.161s
+
+OK

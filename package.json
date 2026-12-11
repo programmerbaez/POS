@@ -1,0 +1,25 @@
+{
+  "name": "supermarket-pos-ui",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "ui:dev": "vite frontend --host 127.0.0.1 --port 1420 --strictPort",
+    "ui:build": "tsc --project frontend/tsconfig.json --noEmit && vite build frontend",
+    "test": "node --test frontend/tests/*.test.mjs",
+    "dev": "tauri dev",
+    "build": "tauri build"
+  },
+  "dependencies": {
+    "@tauri-apps/api": "2.2.0",
+    "react": "18.3.1",
+    "react-dom": "18.3.1"
+  },
+  "devDependencies": {
+    "@tauri-apps/cli": "2.2.5",
+    "@types/react": "18.3.18",
+    "@types/react-dom": "18.3.5",
+    "typescript": "5.7.3",
+    "vite": "6.1.0"
+  }
+}

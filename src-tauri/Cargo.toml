@@ -1,0 +1,22 @@
+[package]
+name = "src-tauri"
+default-run = "src-tauri"
+version.workspace = true
+edition.workspace = true
+[dependencies]
+pos-core = { path = "../pos-core" }
+pos-db = { path = "../pos-db" }
+pos-sync = { path = "../pos-sync" }
+pos-hardware = { path = "../pos-hardware" }
+tauri.workspace = true
+anyhow.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+rust_decimal.workspace = true
+rusqlite.workspace = true
+directories.workspace = true
+uuid.workspace = true
+tokio.workspace = true
+fs2 = "=0.4.3"
+[build-dependencies]
+tauri-build.workspace = true

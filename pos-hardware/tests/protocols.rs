@@ -1,0 +1,11 @@
+use pos_hardware::{barcode::*,printer::*,scale::*,transport::Transport,Result,HardwareError};
+use rust_decimal::Decimal;
+use std::time::Duration;
+#[test] fn gtin(){assert!(valid_gtin("4006381333931"));assert!(!valid_gtin("4006381333932"));assert!(valid_gtin("036000291452"));}
+#[test] fn weighted(){let base="201234500750";let sum:u32=base.bytes().rev().enumerate().map(|(i,b)|u32::from(b-b'0')*if i%2==0{3}else{1}).sum();let code=format!("{base}{}",(10-sum%10)%10);let p=LabelProfile{prefix:"20".into(),product_digits:5,value_digits:5,decimals:3,kind:LabelKind::Weight};assert_eq!(decode(&code,&[p]).unwrap(),Barcode::Weighted{product:"12345".into(),value:Decimal::new(750,3),kind:LabelKind::Weight});}
+#[test] fn wedge(){let mut w=KeyboardWedge::new(Duration::from_secs(30)).unwrap();for c in "4006381333931".chars(){assert_eq!(w.feed(c).unwrap(),None);}assert_eq!(w.feed('\r').unwrap().unwrap(),"4006381333931");assert_eq!(w.feed('\n').unwrap(),None);}
+#[test] fn scale(){let p=ScaleProtocol{request:vec![],require_net:false,max_kg:Decimal::from(30)};assert_eq!(p.parse(b"ST,GS,+001.250,kg").unwrap().kilograms,Decimal::new(1250,3));assert_eq!(p.parse(b"ST,GS,750,g").unwrap().kilograms,Decimal::new(750,3));assert!(matches!(p.parse(b"US,GS,1,kg"),Err(HardwareError::Unstable)));assert!(p.parse(b"ST,GS,31,kg").is_err());assert!(p.parse(b"ST,GS,0.0001,kg").is_err());}
+#[test] fn receipt(){let r=Receipt{merchant:"Mercado".into(),reference:"001".into(),lines:vec![ReceiptLine{name:"Piña\x1bp".into(),quantity:Decimal::ONE,total:Decimal::from(2000)}],total:Decimal::from(2000),change:Decimal::ZERO,copy:false};let b=encode_receipt(&r,Paper::Mm58,true).unwrap();assert!(b.starts_with(&[27,64]));assert!(b.ends_with(&[29,86,0]));assert!(!b.windows(2).any(|x|x==[27,112]));assert!(!encode_receipt(&r,Paper::Mm80,false).unwrap().ends_with(&[29,86,0]));}
+#[test] fn drawer(){assert_eq!(drawer_command(DrawerPin::Pin2,25,100).unwrap(),[27,112,0,25,100]);assert!(drawer_command(DrawerPin::Pin5,0,100).is_err());}
+struct Fail;impl Transport for Fail{fn send(&mut self,_:&[u8])->Result<()>{Err(HardwareError::Uncertain("test".into()))}}
+#[test] fn uncertain(){let mut p=EscPos::new(Fail,Paper::Mm80,false);assert!(matches!(p.pulse(DrawerPin::Pin2,25,100),Err(HardwareError::Uncertain(_))));}

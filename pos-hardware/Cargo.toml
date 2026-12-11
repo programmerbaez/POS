@@ -1,0 +1,10 @@
+[package]
+name = "pos-hardware"
+version.workspace = true
+edition.workspace = true
+
+[dependencies]
+thiserror.workspace = true
+rust_decimal.workspace = true
+serialport.workspace = true
+rusb.workspace = true

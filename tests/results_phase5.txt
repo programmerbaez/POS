@@ -1,0 +1,52 @@
+TAP version 13
+# Subtest: peso e impuesto exactos
+ok 1 - peso e impuesto exactos
+  ---
+  duration_ms: 0.744274
+  type: 'test'
+  ...
+# Subtest: redondeo igual a Rust
+ok 2 - redondeo igual a Rust
+  ---
+  duration_ms: 0.120028
+  type: 'test'
+  ...
+# Subtest: pago mixto y cambio
+ok 3 - pago mixto y cambio
+  ---
+  duration_ms: 0.251743
+  type: 'test'
+  ...
+# Subtest: rechazos
+ok 4 - rechazos
+  ---
+  duration_ms: 1.201272
+  type: 'test'
+  ...
+1..4
+# tests 4
+# suites 0
+# pass 4
+# fail 0
+# cancelled 0
+# skipped 0
+# todo 0
+# duration_ms 58.774335
+test_cash (__main__.Phase4.test_cash) ... ok
+test_integrity (__main__.Phase4.test_integrity) ... ok
+test_kardex (__main__.Phase4.test_kardex) ... ok
+test_lease_recovery (__main__.Phase4.test_lease_recovery) ... ok
+test_migrations (__main__.Phase4.test_migrations) ... ok
+test_no_sale_without_session (__main__.Phase4.test_no_sale_without_session) ... ok
+test_rollback (__main__.Phase4.test_rollback) ... ok
+test_snapshot (__main__.Phase4.test_snapshot) ... ok
+test_cash (schema_test.Schema.test_cash) ... ok
+test_integrity (schema_test.Schema.test_integrity) ... ok
+test_kardex (schema_test.Schema.test_kardex) ... ok
+test_no_sale_without_session (schema_test.Schema.test_no_sale_without_session) ... ok
+test_rollback (schema_test.Schema.test_rollback) ... ok
+
+----------------------------------------------------------------------
+Ran 13 tests in 0.144s
+
+OK

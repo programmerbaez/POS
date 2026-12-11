@@ -1,0 +1,10 @@
+test_cash (__main__.Schema.test_cash) ... ok
+test_integrity (__main__.Schema.test_integrity) ... ok
+test_kardex (__main__.Schema.test_kardex) ... ok
+test_no_sale_without_session (__main__.Schema.test_no_sale_without_session) ... ok
+test_rollback (__main__.Schema.test_rollback) ... ok
+
+----------------------------------------------------------------------
+Ran 5 tests in 0.066s
+
+OK

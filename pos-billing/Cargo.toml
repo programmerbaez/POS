@@ -1,0 +1,4 @@
+[package]
+name = "pos-billing"
+version.workspace = true
+edition.workspace = true
