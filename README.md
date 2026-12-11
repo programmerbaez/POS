@@ -1,71 +1,411 @@
-# Supermarket POS — Fase 1
-Workspace de diseño y migración SQLite. No es todavía una aplicación ejecutable de caja.
+# Supermarket POS (SPOS)
 
-## Verificación
-`python tests/schema_test.py` (Python solo para pruebas de desarrollo, no para distribución). Ejecutar primero connection_pragmas.sql fuera de transacción y después 001_initial_schema.sql una sola vez; comprobar user_version. En fase 2 se implementará el gestor de migraciones y configuración por conexión. No usar executescript sobre transacciones de negocio.
+![Version](https://img.shields.io/badge/version-0.1.0--alpha-orange) ![Rust](https://img.shields.io/badge/Rust-2021-000000) ![Tauri](https://img.shields.io/badge/Tauri-v2-24C8DB) ![SQLite](https://img.shields.io/badge/SQLite-WAL-003B57) ![Local First](https://img.shields.io/badge/architecture-local--first-198754)
 
-## Contrato de datos
-- Importes monetarios, precios y costos: INTEGER en millonésimas de la moneda (escala 6). Cantidades: INTEGER en milésimas de unidad (escala 3). Impuestos: partes por millón. Rust Decimal exclusivamente para cálculos, conversión comprobada a i64; redondeo explícito según moneda y reglas fiscales, rechazar overflow. Ejemplo 12500 COP = 12500000000; 0.750 kg = 750. Los importes fiscales se redondean según la moneda/jurisdicción, no según la escala de almacenamiento.
-- Fechas UTC con formato uniforme SQLite YYYY-MM-DD HH:MM:SS; vencimiento fecha local ISO. UUID v7 como TEXT. Secuencia estable de Kardex independiente del reloj.
-- Stock derivado de último movimiento por producto/sucursal y por lote. FIFO por received_at e id, excluir vencidos; FEFO opcional futuro. Costo promedio ponderado en Rust; salidas conservan promedio, costo de lote separado. No utilizar REAL.
-- process_sale debe usar BEGIN IMMEDIATE y una sola transacción: validar sesión y permisos, registrar evento y venta DRAFT, líneas, movimientos/allocations, pagos, numeración, factura, outbox, cambiar a COMMITTED y confirmar. No persistir DRAFT entre transacciones. Impresión posterior al commit. request_id e idempotency_key deben sobrevivir reintentos.
-- Las restricciones SQL no reemplazan reglas de dominio: validar FIFO, promedio, formatos, permisos, autorizaciones, moneda, correspondencias de sucursal, integridad de compras/devoluciones y totales de devolución antes del commit. SQLite no tiene trigger al commit; acceso de escritura exclusivo de pos-db. Sincronización multi-caja desconectada exige asignación de stock por terminal o coordinación local; no se garantiza stock global con bases independientes.
-- Outbox: claim con lease, reintentos, recuperación de lease vencido, idempotencia remota. No asumir que API fiscal admite idempotencia; reconciliar resultados ambiguos. Factura local no equivale a validación fiscal; normativa por país pendiente.
-- Cierre calcula efectivo neto, crea backup_jobs en la misma transacción. Worker futuro VACUUM INTO, zstd, checksum, escritura temporal y rename; restaurar y verificar. No copiar archivo SQLite activo sin WAL.
-- PIN y contraseñas Argon2id con salt aleatorio; sin credenciales predeterminadas. Auditoría append-only no protege contra administrador del sistema con acceso directo al archivo; proteger permisos y copias.
-- Dependencias directas propuestas fijadas en workspace; solo rusqlite activada en fase 1. Cargo.lock y verificación de resolución/compilación pendientes (no hay cargo en entorno de generación). No son versiones declaradas últimas ni auditadas. Configuración Tauri preliminar; aún no existe frontend compilado ni binario.
+Sistema de escritorio para ventas, control de caja, inventario y Kardex de supermercados y pequeños comercios. Desarrollado con Rust, Tauri, React y SQLite, con una arquitectura **Local-First** que permite registrar operaciones localmente sin depender de una conexión permanente a Internet.
 
-## Fase 2
-`pos-core` implementa cantidades, importes, impuestos y costo ponderado con Decimal. `pos-db` abre SQLite con pool y migraciones, y ejecuta `process_sale` con BEGIN IMMEDIATE, RBAC, FIFO, pagos, auditoría de descuento, numeración, factura interna JSON y outbox atómicos. El actor debe provenir de una sesión autenticada de confianza. `request_id` UUID debe conservarse al reintentar; la misma solicitud serializada retorna el recibo existente. La migración 002 conserva el esquema anterior.
+> **Estado: v0.1.0 Alpha.** Arranque, configuración inicial e inicio de sesión comprobados en macOS Monterey Intel. Compilación cruzada para Windows x64 confirmada por el desarrollador desde macOS. La instalación y ejecución en Windows, las demás arquitecturas y la validación comercial integral siguen pendientes. No utilizar esta versión para operaciones fiscales o comerciales reales.
 
-Contrato: precio de catálogo antes de impuestos; redondeo por línea a seis decimales, cantidades a tres. Serie de documento tipo SALE; fechas de lote ISO YYYY-MM-DD y fecha de recepción ordenable ISO UTC. Zonas admitidas UTC y America/Bogota. El JSON es interno, no una factura electrónica DIAN validada. El pago externo es una referencia declarada, no una autorización bancaria. El costo ponderado es una función de dominio, todavía no existe un flujo completo de recepción de compras. Autenticación, limitación de intentos PIN, apertura/cierre de caja por servicio, devoluciones, hardware e IPC quedan pendientes. El archivo SQLite debe protegerse con permisos del sistema; no es cifrado. La inicialización debe realizarse por una sola instancia antes de abrir otras conexiones de aplicación.
+## Contenido
 
-Pruebas: `python3 tests/schema_test.py` (5 aprobadas en el entorno de entrega); `cargo test -p pos-core -p pos-db` (pruebas incluidas, no ejecutadas: Cargo no disponible). `cargo check --workspace` y `cargo generate-lockfile` pendientes. No es un ejecutable listo para producción.
+- [Características](#características)
+- [Arquitectura](#arquitectura)
+- [Compatibilidad](#compatibilidad)
+- [Instalación para desarrollo](#instalación-para-desarrollo)
+- [Compilación de versiones Release](#compilación-de-versiones-release)
+- [Compilación de Windows desde macOS sin Homebrew](#compilación-de-windows-desde-macos-sin-homebrew)
+- [Primera ejecución](#primera-ejecución)
+- [Persistencia, seguridad y sincronización](#persistencia-seguridad-y-sincronización)
+- [Pruebas](#pruebas)
+- [Solución de problemas](#solución-de-problemas)
+- [Hoja de ruta](#hoja-de-ruta)
 
-## Fase 3 — Hardware
+## Características
 
-Código acumulativo de fases 1–3. `pos-hardware` no modifica SQLite ni requiere Tauri.
+| Módulo | Alcance actual |
+|---|---|
+| Punto de venta | Búsqueda por SKU/código, catálogo, carrito y cálculo de totales |
+| Pagos | Efectivo, tarjeta y transferencia; pagos mixtos y cambio |
+| Caja | Apertura con fondo inicial, cierre y diferencias de efectivo |
+| Inventario | Alta básica de productos, entradas de existencias, lotes y vencimientos |
+| Kardex | Movimientos inmutables, saldos históricos, despacho FIFO y costo promedio ponderado |
+| Facturación | Comprobante local, numeración e idempotencia de solicitudes; serie DEMO no fiscal |
+| Seguridad | Configuración inicial, autenticación Argon2id, RBAC y auditoría de descuentos autorizados |
+| Sincronización | Outbox persistente, reintentos y recuperación de leases |
+| Respaldos | Snapshot SQLite, compresión Zstandard, SHA-256 y restauración a un archivo nuevo |
+| Hardware | Librería ESC/POS, gavetas, códigos GTIN, etiquetas pesables, serial y USB; diagnóstico serial desde la UI |
+| Interfaz | React/TypeScript, modo claro/oscuro y atajos de teclado |
 
-- `transport`: TCP directo (dirección IP y puerto, normalmente 9100), serial configurable y USB bulk OUT con selección explícita de bus/dirección/VID/PID/interfaz/endpoint. No se desasocian controladores del SO. En Windows USB directo puede requerir WinUSB; en macOS el controlador del sistema puede impedir reclamar la interfaz. No hay integración con spooler Windows/CUPS en esta fase.
-- `printer`: ESC/POS, 32/48 columnas nominales, corte opcional, comprobante local, copia explícita, texto ASCII transliterado y filtrado de caracteres de control. No es factura tributaria. La impresora puede usar diferentes columnas o comandos según modelo.
-- `CashDrawer`: ESC p, pines 2/5, pulsos configurados en unidades nominales de 2 ms. Verificar manual, voltaje y límites antes de usar; nunca conectar a Ethernet. La capa IPC futura debe autorizar y auditar antes de ejecutar y limitar frecuencia. No reintentar automáticamente.
-- `barcode`: GTIN-8/12/13/14, preservación de ceros, validación de dígito, perfiles de peso/precio configurables y detección de prefijos ambiguos. HID tipo teclado requiere entrada dedicada en frontend (no captura global ni acceso HID raw). Serial ASCII delimitado CR/LF. UPC-E no soportado.
-- `scale`: protocolo específico ASCII `ST,GS,+001.250,kg` o `ST,NT,750,g`, CR/LF; `US` significa inestable. Configurar trama de consulta o modo continuo, velocidad, paridad, etc. Rechaza peso negativo, fuera de rango o con precisión mayor a 3 decimales en kg. No es un driver universal ni certificación metrológica. El equipo real debe usar exactamente el formato soportado o necesitará otro adaptador.
+Las funciones están presentes en el código, pero no todas han superado pruebas integrales de ejecución. La administración completa de usuarios, compras, devoluciones, PDF y el control de periféricos desde la interfaz siguen pendientes.
 
-### Ejemplo Rust (impresora TCP)
+## Arquitectura
 
-```rust
-use pos_hardware::{printer::{EscPos,Paper,ReceiptPrinter,Receipt,ReceiptLine},transport::TcpTransport};
-use rust_decimal::Decimal;
-use std::time::Duration;
-fn example() -> Result<(), Box<dyn std::error::Error>> {
-    let transport = TcpTransport::connect("192.168.1.50:9100".parse()?, Duration::from_secs(2))?;
-    let mut printer = EscPos::new(transport, Paper::Mm80, true);
-    printer.print(&Receipt { merchant: "Mercado".into(), reference: "POS-001".into(), lines: vec![ReceiptLine { name: "Arroz".into(), quantity: Decimal::ONE, total: Decimal::from(2000) }], total: Decimal::from(2000), change: Decimal::ZERO, copy: false })?;
-    Ok(())
-}
+```mermaid
+flowchart TD
+    UI[React + TypeScript] --> IPC[Tauri v2 / IPC]
+    IPC --> DB[pos-db]
+    DB --> CORE[pos-core]
+    DB --> SQLITE[(SQLite WAL)]
+    IPC --> HW[pos-hardware]
+    IPC --> SYNC[pos-sync]
+    SYNC --> SQLITE
+    SYNC --> API[Servidor HTTPS opcional]
+    SYNC --> BACKUP[Respaldos Zstandard]
+    BILL[pos-billing / reservado]
 ```
 
-### Integración y seguridad
+| Tecnología | Responsabilidad |
+|---|---|
+| Rust 2021 | Dominio, persistencia y servicios nativos |
+| Tauri 2.2.5 | Ventana de escritorio e IPC |
+| React 18.3.1 / TypeScript 5.7.3 / Vite 6.1.0 | Frontend |
+| rusqlite 0.32.1 + r2d2 | SQLite embebido y pool de conexiones |
+| rust_decimal 1.36.0 / BigInt | Precisión en backend y cálculos de presentación |
+| Tokio / Reqwest + Rustls | Workers y comunicaciones HTTPS |
+| Argon2id | Almacenamiento de credenciales |
+| serialport / rusb | Comunicación con periféricos |
+| directories / zstd / sha2 | Rutas del sistema y respaldos |
 
-Ejecutar I/O bloqueante fuera del hilo UI (worker dedicado o spawn_blocking), serializar operaciones por dispositivo y proteger endpoints de red contra acceso no autorizado. Confirmar venta antes de imprimir. Una escritura exitosa no confirma que salió papel; `Uncertain` requiere revisión y una reimpresión marcada como copia. No reintentar pulsos de gaveta automáticamente. Ante timeout/error de trama serial, reabrir y resincronizar el dispositivo; validar con hardware real. En flujo continuo puede recibirse una trama parcial después de limpiar el buffer; rechazarla y volver a medir. La implementación no controla la estabilidad física independientemente del indicador del equipo.
+### Estructura del repositorio
 
-### Verificación
+```text
+.
+├── Cargo.toml
+├── Cargo.lock                 # conservar el lockfile corregido
+├── package.json
+├── package-lock.json          # conservar el lockfile de npm
+├── README.md
+├── COMPILAR.md
+├── pos-core/                  # dominio y aritmética decimal
+├── pos-db/                    # persistencia, migraciones y transacciones
+│   ├── migrations/
+│   │   ├── 001_initial_schema.sql
+│   │   ├── 002_sale_requests.sql
+│   │   └── connection_pragmas.sql
+│   ├── src/
+│   └── tests/
+├── pos-hardware/              # protocolos y transportes físicos
+├── pos-billing/               # reservado para facturación/PDF
+├── pos-sync/                  # Outbox, respaldos y restauración
+├── src-tauri/                 # aplicación nativa, IPC y configuración
+│   ├── capabilities/
+│   ├── icons/
+│   ├── src/
+│   └── tauri.conf.json
+├── frontend/                  # interfaz React y pruebas JS
+└── tests/                     # pruebas SQLite
+```
 
-`cargo test -p pos-hardware` ejecuta siete pruebas de protocolo sin periféricos; aún no ejecutadas porque Rust/Cargo no están disponibles en el entorno de entrega. `python3 tests/schema_test.py` pasó 5/5 en esta fase. No se ha probado hardware físico, compilación Windows/macOS, ni generado Cargo.lock. Las fases 4 y 5 siguen pendientes. No se modificaron los servicios previos de compra/devolución/caja pendientes de la fase 2.
+Los lockfiles deben copiarse desde la instalación local que compiló correctamente; el ZIP original no los incluía.
 
-## Fase 4 — Backend local y workers
+## Compatibilidad
 
-- `src-tauri`: aplicación ejecutable, bloqueo exclusivo de instancia, rutas `directories`, comandos IPC tipados, sesión local con expiración por inactividad (30 minutos), autenticación Argon2 y limitación temporal de intentos en memoria. `bootstrap` crea una única cuenta administradora y una sucursal COP/America/Bogota, sin credenciales predeterminadas. No es un asistente visual todavía.
-- IPC: `bootstrap`, `login`, `logout`, `terminals`, `open_cash`, `close_cash`, `lookup_product`, `process_sale`, `sync_status`, `serial_devices`. Identidad tomada del backend. Operaciones SQLite y serial fuera del hilo gráfico. No se exponen SQL arbitrario ni pulsos de gaveta.
-- `pos-sync`: reclamo atómico con lease de 120 s, timeout HTTP de 30 s, recuperación de leases vencidos, backoff de hasta 1 hora y máximo 20 intentos. `POS_SYNC_URL` es opcional y debe ser HTTPS; sin configuración no se transmiten documentos. El servidor debe implementar idempotencia persistente por `Idempotency-Key` y responder JSON `{ "remote_id": "...", "idempotency_key": "..." }`. No es integración DIAN ni incluye autenticación de proveedor; no enviar datos reales a un endpoint no autorizado.
-- Respaldos: un worker por instancia, `VACUUM INTO`, comprobación SQLite y FK, compresión zstd, SHA-256, sync del archivo y renombrado. Los trabajos RUNNING se recuperan al reiniciar. FAILED requiere intervención; no se eliminan respaldos automáticamente. Un corte entre renombrado y actualización de metadatos puede dejar archivos huérfanos. No se garantiza fsync del directorio en todas las plataformas.
-- Restauración offline a archivo nuevo: `cargo run -p src-tauri --bin restore -- archivo.sqlite.zst SHA256 ruta-nueva.sqlite3`. Verificar el archivo y reconciliar numeración/outbox antes de sustituir una base detenida. Nunca sobrescribe una base existente. El checksum no es una firma ni protege contra manipulación deliberada.
-- `frontend/dist/index.html` es exclusivamente una pantalla de diagnóstico de Fase 4; se reemplazará en Fase 5. No hay UI para registrar productos, usuarios, series, ni operaciones físicas todavía. La impresión, balanza, gaveta autorizada, PDF, integración fiscal, compras y devoluciones requieren trabajo adicional. Los permisos de IPC deben revisarse antes de distribución; rate limit no persiste reinicios y no sustituye una política completa de seguridad.
+| Plataforma | Target | Estado |
+|---|---|---|
+| macOS 12 Monterey Intel | `x86_64-apple-darwin` | Arranque e inicio de sesión verificados |
+| macOS 12+ Apple Silicon | `aarch64-apple-darwin` | Objetivo, pendiente de validar |
+| macOS Universal | `universal-apple-darwin` | Objetivo, pendiente de validar |
+| Windows 10/11 x64 | `x86_64-pc-windows-msvc` | Compilación cruzada confirmada; ejecución pendiente |
+| Windows 10/11 ARM64 | `aarch64-pc-windows-msvc` | Objetivo, pendiente de validar |
 
-### Verificación
-`python3 tests/phase4_test.py` ejecuta pruebas SQLite (incluye regresión, snapshot y lease). `cargo test -p pos-core -p pos-db -p pos-hardware -p pos-sync` y `cargo check -p src-tauri` quedan pendientes: Cargo no está disponible en el entorno de entrega. No hay validación nativa ni pruebas de red reales. `cargo run -p src-tauri` inicia la pantalla de diagnóstico tras instalar toolchain y requisitos de compilación de Tauri. El instalador final no requerirá Cargo ni Node, pero aún no se genera aquí.
+Tauri emplea WKWebView en macOS y WebView2 en Windows. El proyecto configura macOS 12 como mínimo y el instalador offline de WebView2 en Windows. La compatibilidad efectiva de cada distribución requiere pruebas en equipos reales.
 
-# Fase 5 — Interfaz React/TypeScript
+## Instalación para desarrollo
 
-La raíz ahora contiene package.json y scripts para Tauri. Ver [COMPILAR.md](COMPILAR.md). Incluye configuración inicial, acceso, caja, búsqueda de catálogo, carrito y pagos mixtos, comprobante local, inventario/Kardex, entrada inicial y diagnóstico. Las operaciones usan IPC local; los cálculos de presentación usan BigInt y el backend Rust conserva la autoridad. La serie DEMO se excluye de transmisión. La interfaz no es una versión productiva: las pruebas de Rust y el empaquetado no se pudieron ejecutar, no hay gestión completa de usuarios/series fiscales ni anulaciones autorizadas, y el borrador no es persistente. No utilizar para ventas reales hasta completar y validar esos puntos.
+Ejecutar los comandos desde la raíz del proyecto, donde se encuentran `Cargo.toml` y `package.json`.
+
+### macOS
+
+Requisitos: Xcode Command Line Tools o Xcode con SDK compatible, Rust/Cargo y Node.js con npm (rama 22 compatible con el sistema). No se requiere Homebrew para el desarrollo nativo.
+
+```bash
+xcode-select -p
+rustc --version
+cargo --version
+node --version
+npm --version
+```
+
+Si faltan las herramientas de Apple: `xcode-select --install`. Instalar Rust desde [rustup.rs](https://rustup.rs/) y Node.js desde [nodejs.org](https://nodejs.org/).
+
+```bash
+export MACOSX_DEPLOYMENT_TARGET=12.0
+npm ci
+cargo check --workspace --locked
+npm run dev
+```
+
+### Windows
+
+Instalar Visual Studio Build Tools con desarrollo de escritorio C++, MSVC y Windows SDK, [WebView2](https://developer.microsoft.com/microsoft-edge/webview2/), Rust con toolchain MSVC y Node.js. En PowerShell:
+
+```powershell
+npm.cmd ci
+cargo check --workspace --locked
+npm.cmd run dev
+```
+
+Si aún no existe `package-lock.json`, usar `npm install` (en Windows `npm.cmd install`) una sola vez. Si falta `Cargo.lock`, seguir la sección de solución de problemas antes de iniciar el proyecto. No regenerar los lockfiles de una instalación funcional.
+
+## Compilación de versiones Release
+
+### macOS Intel
+
+```bash
+export MACOSX_DEPLOYMENT_TARGET=12.0
+rustup target add x86_64-apple-darwin
+npm run build -- --target x86_64-apple-darwin
+```
+
+### macOS Apple Silicon
+
+```bash
+export MACOSX_DEPLOYMENT_TARGET=12.0
+rustup target add aarch64-apple-darwin
+npm run build -- --target aarch64-apple-darwin
+```
+
+### macOS Universal
+
+```bash
+export MACOSX_DEPLOYMENT_TARGET=12.0
+rustup target add x86_64-apple-darwin aarch64-apple-darwin
+npm run build -- --target universal-apple-darwin
+```
+
+### Windows x64 (desde Windows)
+
+```powershell
+rustup target add x86_64-pc-windows-msvc
+npm.cmd run build -- --target x86_64-pc-windows-msvc --bundles nsis,msi
+```
+
+### Windows ARM64 (desde Windows)
+
+Requiere componentes MSVC ARM64.
+
+```powershell
+rustup target add aarch64-pc-windows-msvc
+npm.cmd run build -- --target aarch64-pc-windows-msvc --bundles nsis
+```
+
+### Ubicación de artefactos
+
+| Plataforma | Directorio esperado |
+|---|---|
+| Intel macOS | `target/x86_64-apple-darwin/release/bundle/` |
+| ARM macOS | `target/aarch64-apple-darwin/release/bundle/` |
+| Universal macOS | `target/universal-apple-darwin/release/bundle/` |
+| Windows x64 | `target/x86_64-pc-windows-msvc/release/bundle/` |
+| Windows ARM64 | `target/aarch64-pc-windows-msvc/release/bundle/` |
+
+El empaquetado puede generar APP/DMG o NSIS/MSI según el sistema anfitrión y la configuración. Los comandos de build no sustituyen la comprobación de los archivos generados. La firma y notarización de macOS y la firma de Windows quedan pendientes.
+
+## Compilación de Windows desde macOS sin Homebrew
+
+Procedimiento utilizado con éxito para Windows x64 en un Mac Intel con Monterey. Requiere [MacPorts](https://www.macports.org/install.php), LLVM/Clang/LLD 18, NSIS y cargo-xwin. Instalar el paquete MacPorts correspondiente a la versión del sistema antes de ejecutar:
+
+```bash
+sudo port selfupdate
+sudo port install llvm-18 clang-18 lld-18 nsis
+export PATH="/opt/local/libexec/llvm-18/bin:/opt/local/bin:/opt/local/sbin:$PATH"
+rehash
+cargo install cargo-xwin --version 0.24.2 --locked
+rustup target add x86_64-pc-windows-msvc
+```
+
+Para conservar el PATH en Zsh, ejecutar una sola vez:
+
+```bash
+echo 'export PATH="/opt/local/libexec/llvm-18/bin:/opt/local/bin:/opt/local/sbin:$PATH"' >> ~/.zshrc
+source ~/.zshrc
+```
+
+Versiones comprobadas en el equipo de desarrollo:
+
+| Herramienta | Versión |
+|---|---|
+| LLVM / Clang / LLD | 18.1.8 |
+| NSIS | 3.12 |
+| cargo-xwin | 0.24.2 |
+
+```bash
+clang --version
+lld-link --version
+makensis -VERSION
+cargo xwin --version
+```
+
+### Windows x64: comando confirmado
+
+```bash
+npm run build -- --runner cargo-xwin --target x86_64-pc-windows-msvc
+```
+
+**No añadir `--bundles nsis` desde macOS con Tauri CLI 2.2.5:** el CLI instalado rechazó ese argumento en el anfitrión macOS. El comando anterior sin `--bundles` completó la compilación según la prueba local.
+
+```bash
+find target/x86_64-pc-windows-msvc/release -name '*.exe'
+open target/x86_64-pc-windows-msvc/release/bundle/
+```
+
+Si la carpeta de bundles no existe, comprobar primero los ejecutables encontrados. Un binario `.exe` de la aplicación no es necesariamente un instalador NSIS. La prueba de instalación en Windows permanece pendiente.
+
+### Windows ARM64: experimental
+
+```bash
+rustup target add aarch64-pc-windows-msvc
+npm run build -- --runner cargo-xwin --target aarch64-pc-windows-msvc
+```
+
+El MSI debe generarse preferiblemente en Windows. GitHub Actions con un runner Windows es una alternativa para automatizar compilaciones nativas. Los usuarios finales no necesitan instalar Rust, Cargo, npm, MacPorts ni LLVM para usar los paquetes correctamente generados; pueden necesitar WebView2 o controladores del periférico correspondiente.
+
+## Primera ejecución
+
+1. Abrir la aplicación y crear la sucursal y la cuenta administradora. La contraseña debe tener al menos 12 caracteres; no existen credenciales predeterminadas.
+2. Iniciar sesión con la cuenta creada. La configuración inicial usa COP y America/Bogota.
+3. En Control de caja, crear la serie DEMO no fiscal y abrir turno con un fondo inicial de 100000 COP.
+4. En Inventario, crear SKU `1001`, nombre `Arroz 1 kg`, unidad `UNIT`, precio `4000` y tasa `0`.
+5. Registrar un lote `L001` con cantidad `10` y costo unitario `2500`.
+6. En Punto de venta, buscar el SKU, añadir una unidad y abrir el pago con F9. Recibir `5000` en efectivo y confirmar.
+7. Comprobar el Kardex y cerrar caja con el efectivo declarado.
+
+Resultados esperados (caso ficticio): total 4000 COP, cambio 1000 COP, stock 9 y efectivo esperado 104000 COP si no hubo otras operaciones. La serie DEMO no se transmite al servidor fiscal.
+
+| Atajo | Acción |
+|---|---|
+| F2 | Punto de venta y búsqueda |
+| F6 | Inventario / Kardex |
+| F8 | Control de caja |
+| F9 | Cobrar |
+| F10 | Sincronización |
+| Enter | Buscar código exacto |
+| Esc | Cerrar modal cuando sea seguro |
+| Tab | Navegar entre controles |
+
+En algunos Mac se necesita mantener Fn para usar las teclas de función.
+
+## Persistencia, seguridad y sincronización
+
+### Inventario y transacciones
+
+SQLite utiliza WAL, `foreign_keys=ON`, `synchronous=FULL`, timeout de bloqueo de 5000 ms y tablas STRICT. El stock se deriva del Kardex, no de un campo editable del producto. Las ventas se procesan con `BEGIN IMMEDIATE` y una sola transacción que registra detalles, asignaciones FIFO, pagos, movimientos, factura interna y Outbox. Los lotes vencidos se excluyen. El identificador de solicitud permite reintentar sin duplicar ventas, siempre que se conserve el mismo identificador y contenido.
+
+Los importes se almacenan como enteros escalados a 6 decimales, las cantidades a 3 y las tasas en partes por millón. El backend usa Decimal; la presentación usa BigInt. El precio actual se interpreta antes de impuestos. Los redondeos fiscales definitivos requieren revisión por jurisdicción.
+
+### Seguridad y almacenamiento local
+
+La identidad del operador se determina en el backend. RBAC contempla Cajero, Supervisor, Bodeguero y Administrador. Las contraseñas y PIN se verifican mediante Argon2; la sesión expira por inactividad a los 30 minutos. La limitación de intentos actual es volátil. Los registros de auditoría y Kardex tienen protecciones SQL, pero no son resistentes a un administrador del sistema con acceso directo al archivo. SQLite no está cifrado.
+
+Los datos se resuelven mediante `directories::ProjectDirs` y `data_local_dir()`, en Application Support de macOS y AppData local de Windows. No están en el directorio del código fuente. No borrar los datos al actualizar ni copiar solo el archivo SQLite activo mientras existe WAL.
+
+### Outbox y facturación
+
+El servicio opcional se configura mediante `POS_SYNC_URL`, exclusivamente HTTPS. Sin configuración, la aplicación opera localmente. No configurar un endpoint real durante pruebas. El worker usa timeout HTTP de 30 segundos, lease de 120 segundos, backoff de hasta una hora y máximo 20 intentos. El servidor debe implementar idempotencia persistente y confirmar el identificador de la operación.
+
+La factura JSON interna **no equivale a una factura electrónica validada por la DIAN**. La integración fiscal, firma, autenticación del proveedor y reconciliación remota están pendientes. Tampoco se garantiza consistencia global entre cajas con bases independientes desconectadas: se requiere coordinación o asignación de existencias.
+
+### Respaldos y restauración
+
+Al cerrar caja se encola una tarea de respaldo. El worker usa `VACUUM INTO`, verificación de integridad y claves foráneas, compresión Zstandard y checksum SHA-256. Los trabajos interrumpidos pueden recuperarse; los fallidos requieren revisión. No existe eliminación automática de copias antiguas.
+
+Restaurar a un archivo nuevo (con la base original protegida):
+
+```bash
+cargo run -p src-tauri --bin restore -- respaldo.sqlite.zst SHA256_ESPERADO recuperada.sqlite3
+```
+
+El checksum debe sustituirse por el real. No sobrescribir una base activa; reconciliar numeración y Outbox antes de sustituir datos. El checksum no es una firma de autenticidad.
+
+### Periféricos
+
+La librería contempla TCP, serial y USB bulk OUT, tickets ESC/POS de 58/80 mm, pulsos de gaveta, GTIN-8/12/13/14 y etiquetas pesables. Las balanzas admiten el protocolo ASCII específico `ST,GS,+001.250,kg`, no todos los protocolos propietarios. El acceso USB depende de los drivers; no hay spooler nativo ni pruebas físicas confirmadas. La integración IPC completa de impresión, gaveta y peso todavía no está disponible. No reintentar automáticamente aperturas de gaveta ni asumir que una transmisión confirma la impresión física.
+
+## Pruebas
+
+```bash
+npm test
+npm run ui:build
+python3 tests/schema_test.py
+python3 tests/phase4_test.py
+cargo check --workspace --locked
+cargo test -p pos-core -p pos-db -p pos-hardware -p pos-sync --locked
+```
+
+Python solo se usa para pruebas de desarrollo. En Windows puede utilizarse `python` y `npm.cmd`.
+
+Resultados registrados en el ZIP original: 4/4 pruebas JavaScript y 13/13 ejecuciones SQLite (8 casos distintos, 5 repetidos por descubrimiento). Las pruebas Rust completas no cuentan con resultado confirmado en esta documentación. El arranque y acceso administrativo en macOS Intel y la compilación cruzada Windows x64 fueron confirmados posteriormente por el desarrollador.
+
+## Solución de problemas
+
+### serialport 4.7.0 retirado (yanked)
+
+Si se trabaja con el ZIP original, cambiar la dependencia en `Cargo.toml`:
+
+```toml
+serialport = { version = "=4.7.3", default-features = false }
+```
+
+### Incompatibilidad entre tauri-build y tauri-utils
+
+La resolución original permitió `tauri-utils 2.10.4`, incompatible con las firmas usadas por `tauri-build 2.0.5`. La combinación comprobada en macOS es:
+
+| Crate | Versión |
+|---|---|
+| tauri | 2.2.5 |
+| tauri-build | 2.0.5 |
+| tauri-utils | 2.1.1 |
+| tauri-codegen | 2.0.4 |
+| tauri-macros | 2.0.4 |
+| tauri-runtime | 2.3.0 |
+| tauri-runtime-wry | 2.3.0 |
+
+Solo si se ha perdido el lockfile corregido, aplicar primero el cambio de serialport y ejecutar:
+
+```bash
+cargo generate-lockfile
+cargo update -p tauri-macros --precise 2.0.4
+cargo update -p tauri-codegen --precise 2.0.4
+cargo update -p tauri-runtime-wry --precise 2.3.0
+cargo update -p tauri-runtime --precise 2.3.0
+cargo update -p tauri-utils --precise 2.1.1
+cargo tree -p src-tauri
+cargo check --workspace --locked
+```
+
+Esta secuencia recuperó la combinación en el equipo de desarrollo; futuras resoluciones pueden introducir nuevos conflictos. No editar `.cargo/registry`, no ejecutar `cargo update` sin motivo ni eliminar el lockfile funcional. Las versiones históricas no implican que estén libres de vulnerabilidades.
+
+### Otros errores conocidos
+
+| Mensaje | Solución |
+|---|---|
+| `zsh: command not found: npm.cmd` | Usar `npm` en macOS; `npm.cmd` es para Windows |
+| `makensis` no encontrado | Instalar NSIS con MacPorts y revisar PATH |
+| `invalid value 'nsis' for --bundles` en macOS | Omitir `--bundles` en el comando cruzado confirmado |
+| Vulnerabilidades npm | Revisar `npm audit`; no aplicar `npm audit fix --force` sin evaluar incompatibilidades |
+
+## Hoja de ruta
+
+- [x] Workspace modular y esquema SQLite.
+- [x] Dominio y motor transaccional de ventas.
+- [x] Librería de hardware y protocolos.
+- [x] Backend Tauri, autenticación, caja, Outbox y respaldos.
+- [x] Interfaz React y primera ejecución macOS Intel.
+- [x] Compilación cruzada Windows x64.
+- [ ] Validar ventas, pagos, devoluciones, Kardex y Corte Z de extremo a extremo.
+- [ ] Completar compras, clientes/proveedores, usuarios y permisos, anulaciones y auditoría.
+- [ ] Persistir carritos y recuperar solicitudes después de reinicios.
+- [ ] Completar IPC de hardware, pruebas físicas y generación PDF.
+- [ ] Implementar facturación fiscal según jurisdicción.
+- [ ] Validar Windows x64/ARM64, macOS Apple Silicon y Universal.
+- [ ] Auditar dependencias, resolver vulnerabilidades, firmar y notarizar distribuciones.
+
+## Autoría y licencia
+
+**Desarrollo:** Andrés Báez.
+
+Licencia pendiente de definición. No se concede una licencia de código abierto por el solo hecho de publicar el repositorio; establecer una licencia explícita antes de distribuirlo como tal.
+
+---
+
+Supermarket POS · v0.1.0 Alpha · Local-First · Rust + Tauri
